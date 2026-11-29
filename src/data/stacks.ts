@@ -1,4 +1,5 @@
 import { Stack } from '../types';
+import { getHauntedCardBitmap } from '../engine/hauntedArt';
 
 export function createHauntedStack(): Stack {
   return {
@@ -14,6 +15,7 @@ export function createHauntedStack(): Stack {
       {
         id: 'card-gate',
         name: 'Iron Gate',
+        bitmap: getHauntedCardBitmap('gate'),
         fields: [
           {
             id: 'f-title-1',
@@ -74,6 +76,7 @@ export function createHauntedStack(): Stack {
       {
         id: 'card-foyer',
         name: 'Foyer',
+        bitmap: getHauntedCardBitmap('foyer'),
         fields: [
           {
             id: 'f-title-2',
@@ -135,6 +138,7 @@ export function createHauntedStack(): Stack {
       {
         id: 'card-library',
         name: 'Library',
+        bitmap: getHauntedCardBitmap('library'),
         fields: [
           {
             id: 'f-title-3',
@@ -185,6 +189,7 @@ export function createHauntedStack(): Stack {
       {
         id: 'card-cellar',
         name: 'Cellar',
+        bitmap: getHauntedCardBitmap('cellar'),
         fields: [
           {
             id: 'f-title-4',
@@ -235,6 +240,7 @@ export function createHauntedStack(): Stack {
       {
         id: 'card-sanctum',
         name: 'Sanctum',
+        bitmap: getHauntedCardBitmap('attic'),
         fields: [
           {
             id: 'f-title-5',

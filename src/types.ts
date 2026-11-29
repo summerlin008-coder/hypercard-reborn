@@ -24,6 +24,7 @@ export interface CardButton {
 export interface Card {
   id: string;
   name: string;
+  bitmap?: string;
   fields: CardField[];
   buttons: CardButton[];
 }

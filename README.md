@@ -27,3 +27,9 @@ npm run build
 ```
 
 `vite.config.ts` sets `base: './'` so the `dist/` output deploys cleanly to GitHub Pages.
+
+## Kiroween 2026 Studio Features
+
+- **512×342 1-Bit MacPaint Canvas & Bill Atkinson Dithering**: Draw directly on cards in Author Mode or import any PNG/JPG to convert it into crisp 1987 1-bit art via `atkinsonDither(imageData)`.
+- **1987 Web Audio Retro Synth**: Zero-MP3 synthesized chimes (`play beep`), tactile clicks (`play click`), haunted organ chords (`play spooky`), victory fanfares (`play fanfare`), and `play melody "C4 E4 G4"`.
+- **Visual Authoring + Storyboard Map + Live Trace**: Drag buttons and fields on the 512×342 stage, inspect properties, view the **Storyboard Card Map** (`Go -> Card Map`), and debug with the live **HyperTalk Execution Trace** console.

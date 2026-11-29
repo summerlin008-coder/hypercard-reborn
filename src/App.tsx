@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ditherImageFileToDataUrl, PaintCanvas, PaintTool } from './components/PaintCanvas';
+import { StoryboardModal } from './components/StoryboardModal';
 import { BUILT_IN_STACKS, createHauntedStack } from './data/stacks';
+import { playClick, playSoundEffect } from './engine/audio';
 import { executeHyperTalk } from './engine/hypertalk';
 import { CardButton, CardField, Stack, StudioMode, ThemeMode } from './types';
-import { decodeStackFromHash, encodeStackToHash, playMacBeep } from './utils/storage';
+import { decodeStackFromHash, encodeStackToHash } from './utils/storage';
 
 type Selection =
   | { type: 'button'; id: string }
@@ -20,7 +23,19 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [dialogs, setDialogs] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>('Ready');
+  const [paintTool, setPaintTool] = useState<PaintTool>('select');
+  const [showStoryboard, setShowStoryboard] = useState<boolean>(false);
+  const [traceLog, setTraceLog] = useState<string[]>([]);
+  const [dragState, setDragState] = useState<{
+    type: 'button' | 'field';
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ditherInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -31,8 +46,9 @@ export default function App() {
   const handleRunScript = (script: string) => {
     const result = executeHyperTalk(script, stack);
     setStack(result.stack);
-    for (let i = 0; i < result.beeps; i++) {
-      playMacBeep();
+    result.sounds.forEach((sound) => playSoundEffect(sound));
+    if (result.trace.length > 0) {
+      setTraceLog((prev) => [...result.trace, ...prev].slice(0, 24));
     }
     if (result.dialogs.length > 0) {
       setDialogs((prev) => [...prev, ...result.dialogs]);
@@ -254,6 +270,14 @@ export default function App() {
                 >
                   First Card
                 </button>
+                <button
+                  onClick={() => {
+                    setShowStoryboard(true);
+                    setOpenMenu(null);
+                  }}
+                >
+                  Card Map...
+                </button>
               </div>
             )}
           </div>
@@ -330,14 +354,101 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="workspace">
+        {mode === 'author' && (
+          <aside className="macpaint-palette" aria-label="MacPaint Tools">
+            <div className="palette-title">Tools</div>
+            {(
+              [
+                ['select', '↖ Select'],
+                ['pencil', '✎ Pencil'],
+                ['brush', '🖌 Brush'],
+                ['eraser', '⌫ Eraser'],
+                ['line', '╱ Line'],
+                ['rect', '▭ Rect'],
+              ] as const
+            ).map(([toolId, label]) => (
+              <button
+                key={toolId}
+                type="button"
+                className={`palette-btn ${paintTool === toolId ? 'active' : ''}`}
+                onClick={() => setPaintTool(toolId)}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="palette-btn"
+              onClick={() => updateCurrentCard((c) => ({ ...c, bitmap: undefined }))}
+            >
+              ✕ Clear
+            </button>
+            <button
+              type="button"
+              className="palette-btn"
+              onClick={() => ditherInputRef.current?.click()}
+            >
+              🖼 Dither Img
+            </button>
+            <input
+              ref={ditherInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  const dataUrl = await ditherImageFileToDataUrl(file);
+                  updateCurrentCard((c) => ({ ...c, bitmap: dataUrl }));
+                  setStatusMsg('Atkinson-dithered image imported');
+                } catch {
+                  setStatusMsg('Failed to import image');
+                }
+                e.target.value = '';
+              }}
+            />
+          </aside>
+        )}
+
         <section className="mac-window">
           <div className="window-titlebar">
+            <span className="window-close-box" aria-hidden="true" />
             <span className="titlebar-label">
               {stack.name} — {currentCard.name} ({stack.currentCardIndex + 1}/{stack.cards.length})
             </span>
           </div>
 
-          <div className="card-canvas" onClick={() => mode === 'author' && setSelection(null)}>
+          <div
+            key={currentCard.id}
+            className="card-canvas card-flip"
+            onClick={() => mode === 'author' && setSelection(null)}
+            onPointerMove={(e) => {
+              if (!dragState) return;
+              const dx = Math.round(e.clientX - dragState.startX);
+              const dy = Math.round(e.clientY - dragState.startY);
+              const nx = Math.max(0, Math.min(480, dragState.origX + dx));
+              const ny = Math.max(0, Math.min(310, dragState.origY + dy));
+              updateCurrentCard((card) => ({
+                ...card,
+                fields:
+                  dragState.type === 'field'
+                    ? card.fields.map((f) => (f.id === dragState.id ? { ...f, x: nx, y: ny } : f))
+                    : card.fields,
+                buttons:
+                  dragState.type === 'button'
+                    ? card.buttons.map((b) => (b.id === dragState.id ? { ...b, x: nx, y: ny } : b))
+                    : card.buttons,
+              }));
+            }}
+            onPointerUp={() => setDragState(null)}
+          >
+            <PaintCanvas
+              bitmap={currentCard.bitmap}
+              active={mode === 'author'}
+              tool={paintTool}
+              onSaveBitmap={(dataUrl) => updateCurrentCard((c) => ({ ...c, bitmap: dataUrl }))}
+            />
             {currentCard.fields.map((field) => (
               <textarea
                 key={field.id}
@@ -354,6 +465,20 @@ export default function App() {
                 }}
                 value={field.text}
                 readOnly={mode === 'browse' && field.readOnly}
+                onPointerDown={(e) => {
+                  if (mode === 'author' && paintTool === 'select') {
+                    e.stopPropagation();
+                    setSelection({ type: 'field', id: field.id });
+                    setDragState({
+                      type: 'field',
+                      id: field.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: field.x,
+                      origY: field.y,
+                    });
+                  }
+                }}
                 onClick={(e) => {
                   if (mode === 'author') {
                     e.stopPropagation();
@@ -380,11 +505,26 @@ export default function App() {
                     width: btn.width,
                     height: btn.height,
                   }}
+                  onPointerDown={(e) => {
+                    if (mode === 'author' && paintTool === 'select') {
+                      e.stopPropagation();
+                      setSelection({ type: 'button', id: btn.id });
+                      setDragState({
+                        type: 'button',
+                        id: btn.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: btn.x,
+                        origY: btn.y,
+                      });
+                    }
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (mode === 'author') {
                       setSelection({ type: 'button', id: btn.id });
                     } else {
+                      playClick();
                       handleRunScript(btn.script);
                     }
                   }}
@@ -564,6 +704,36 @@ export default function App() {
           </aside>
         )}
       </main>
+
+      {mode === 'author' && (
+        <section className="trace-console" aria-label="HyperTalk Execution Trace">
+          <div className="trace-header">
+            <span>HyperTalk Execution Trace</span>
+            <button type="button" className="pill-btn" onClick={() => setTraceLog([])}>
+              Clear
+            </button>
+          </div>
+          <div className="trace-list">
+            {traceLog.length === 0 ? (
+              <div className="trace-empty">Run any button script to inspect executed HyperTalk lines...</div>
+            ) : (
+              traceLog.map((line, i) => (
+                <div key={`${i}-${line}`} className="trace-line">
+                  <span className="trace-prompt">&gt;</span> {line}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
+
+      {showStoryboard && (
+        <StoryboardModal
+          stack={stack}
+          onSelectCard={(idx) => setStack((p) => ({ ...p, currentCardIndex: idx }))}
+          onClose={() => setShowStoryboard(false)}
+        />
+      )}
 
       {/* Classic Mac Answer Dialog */}
       {dialogs.length > 0 && (

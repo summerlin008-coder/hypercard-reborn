@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/data/stacks.ts","./src/engine/hypertalk.test.ts","./src/engine/hypertalk.ts","./src/utils/storage.ts"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/components/paintcanvas.tsx","./src/components/storyboardmodal.tsx","./src/data/stacks.ts","./src/engine/audio.ts","./src/engine/dither.test.ts","./src/engine/dither.ts","./src/engine/hauntedart.ts","./src/engine/hypertalk.test.ts","./src/engine/hypertalk.ts","./src/utils/storage.ts"],"version":"5.9.3"}

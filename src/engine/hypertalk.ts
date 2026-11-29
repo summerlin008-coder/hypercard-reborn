@@ -1,9 +1,12 @@
 import { Card, Stack } from '../types';
+import { SoundEffect } from './audio';
 
 export interface ExecutionResult {
   stack: Stack;
   dialogs: string[];
   beeps: number;
+  sounds: SoundEffect[];
+  trace: string[];
   errors: string[];
 }
 
@@ -144,13 +147,16 @@ function executeLine(
   line: string,
   stack: Stack,
   dialogs: string[],
-  errors: string[]
+  errors: string[],
+  sounds: SoundEffect[],
+  trace: string[]
 ): { beeps: number } {
   let beeps = 0;
   const trimmed = line.trim();
   if (!trimmed || trimmed.startsWith('--')) {
     return { beeps };
   }
+  trace.push(trimmed);
 
   // if flag <name> is <val> then <command>
   const ifMatch = trimmed.match(
@@ -162,7 +168,7 @@ function executeLine(
     const thenCommand = ifMatch[3].trim();
     const actualVal = stack.flags[flagName] ?? '';
     if (actualVal.toLowerCase() === expectedVal.toLowerCase()) {
-      const nested = executeLine(thenCommand, stack, dialogs, errors);
+      const nested = executeLine(thenCommand, stack, dialogs, errors, sounds, trace);
       beeps += nested.beeps;
     }
     return { beeps };
@@ -252,9 +258,35 @@ function executeLine(
     return { beeps };
   }
 
-  // play beep
+  // play beep | click | spooky | fanfare | melody "..."
   if (/^play\s+beep$/i.test(trimmed)) {
     beeps += 1;
+    sounds.push({ type: 'beep' });
+    return { beeps };
+  }
+
+  if (/^play\s+click$/i.test(trimmed)) {
+    sounds.push({ type: 'click' });
+    return { beeps };
+  }
+
+  if (/^play\s+spooky$/i.test(trimmed)) {
+    sounds.push({ type: 'spooky' });
+    return { beeps };
+  }
+
+  if (/^play\s+fanfare$/i.test(trimmed)) {
+    sounds.push({ type: 'fanfare' });
+    return { beeps };
+  }
+
+  const melodyMatch = trimmed.match(/^play\s+melody\s+(.+)$/i);
+  if (melodyMatch) {
+    const current = stack.cards[stack.currentCardIndex];
+    const notes = current
+      ? evaluateExpression(melodyMatch[1], current, stack.flags)
+      : stripQuotes(melodyMatch[1]);
+    sounds.push({ type: 'melody', notes });
     return { beeps };
   }
 
@@ -290,13 +322,15 @@ export function executeHyperTalk(script: string, initialStack: Stack): Execution
   const stack = cloneStack(initialStack);
   const dialogs: string[] = [];
   const errors: string[] = [];
+  const sounds: SoundEffect[] = [];
+  const trace: string[] = [];
   let beeps = 0;
 
   const lines = script.split(/\r?\n/);
   for (const line of lines) {
-    const res = executeLine(line, stack, dialogs, errors);
+    const res = executeLine(line, stack, dialogs, errors, sounds, trace);
     beeps += res.beeps;
   }
 
-  return { stack, dialogs, beeps, errors };
+  return { stack, dialogs, beeps, sounds, trace, errors };
 }
