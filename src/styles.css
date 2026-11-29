@@ -863,3 +863,43 @@ body {
 .theme-kiroween .sb-node-sub {
   fill: #ff9c59;
 }
+
+/* === Responsive Studio Layout Fix (narrow/split-pane < 1120px) === */
+@media (max-width: 1119px) {
+  .workspace {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .paint-palette {
+    width: 100% !important;
+    max-width: 680px !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+    padding: 8px 10px !important;
+  }
+
+  .paint-palette-title {
+    width: auto !important;
+    margin: 0 6px 0 0 !important;
+    border-bottom: none !important;
+    padding-bottom: 0 !important;
+  }
+
+  .paint-palette .tool-btn,
+  .paint-palette button {
+    width: auto !important;
+    flex: 0 0 auto !important;
+  }
+
+  .inspector-panel,
+  .author-inspector {
+    width: 100% !important;
+    max-width: 680px !important;
+  }
+}
