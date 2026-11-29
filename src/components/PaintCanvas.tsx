@@ -65,6 +65,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const snapshotRef = useRef<ImageData | null>(null);
     const startRef = useRef<{ x: number; y: number } | null>(null);
+    const lastPtRef = useRef<{ x: number; y: number } | null>(null);
     const historyRef = useRef<ImageData[]>([]);
     const historyIdxRef = useRef<number>(-1);
     const [drawing, setDrawing] = useState(false);
@@ -142,6 +143,48 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
       };
     };
 
+    const stampTool = (ctx: CanvasRenderingContext2D, x: number, y: number) => {
+      if (tool === 'eraser') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x - 6, y - 6, 12, 12);
+      } else if (tool === 'pencil') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+      } else {
+        fillPatternRect(ctx, x - 3, y - 3, 6, 6, pattern);
+      }
+    };
+
+    const drawBresenhamLine = (
+      ctx: CanvasRenderingContext2D,
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number
+    ) => {
+      let cx = x0;
+      let cy = y0;
+      const dx = Math.abs(x1 - x0);
+      const dy = Math.abs(y1 - y0);
+      const sx = x0 < x1 ? 1 : -1;
+      const sy = y0 < y1 ? 1 : -1;
+      let err = dx - dy;
+
+      while (true) {
+        stampTool(ctx, cx, cy);
+        if (cx === x1 && cy === y1) break;
+        const e2 = 2 * err;
+        if (e2 > -dy) {
+          err -= dy;
+          cx += sx;
+        }
+        if (e2 < dx) {
+          err += dx;
+          cy += sy;
+        }
+      }
+    };
+
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (!active || tool === 'select') return;
       const canvas = canvasRef.current;
@@ -151,6 +194,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
       canvas.setPointerCapture(e.pointerId);
       const pos = getCoords(e);
       startRef.current = pos;
+      lastPtRef.current = pos;
       setDrawing(true);
 
       if (tool === 'line' || tool === 'rect') {
@@ -158,15 +202,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
         return;
       }
 
-      if (tool === 'eraser') {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(pos.x - 6, pos.y - 6, 12, 12);
-      } else if (tool === 'pencil') {
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(pos.x - 1, pos.y - 1, 2, 2);
-      } else {
-        fillPatternRect(ctx, pos.x - 3, pos.y - 3, 6, 6, pattern);
-      }
+      stampTool(ctx, pos.x, pos.y);
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -201,15 +237,9 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
         return;
       }
 
-      if (tool === 'eraser') {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(pos.x - 6, pos.y - 6, 12, 12);
-      } else if (tool === 'pencil') {
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(pos.x - 1, pos.y - 1, 2, 2);
-      } else {
-        fillPatternRect(ctx, pos.x - 3, pos.y - 3, 6, 6, pattern);
-      }
+      const prev = lastPtRef.current ?? pos;
+      drawBresenhamLine(ctx, prev.x, prev.y, pos.x, pos.y);
+      lastPtRef.current = pos;
     };
 
     const commitCanvas = () => {
