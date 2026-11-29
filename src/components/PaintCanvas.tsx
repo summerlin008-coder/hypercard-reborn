@@ -68,6 +68,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
     const lastPtRef = useRef<{ x: number; y: number } | null>(null);
     const historyRef = useRef<ImageData[]>([]);
     const historyIdxRef = useRef<number>(-1);
+    const lastSavedBitmapRef = useRef<string | undefined>(undefined);
     const [drawing, setDrawing] = useState(false);
 
     const notifyHistory = () => {
@@ -94,7 +95,9 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
         historyIdxRef.current -= 1;
         ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
         notifyHistory();
-        onSaveBitmap(canvas.toDataURL('image/png'));
+        const dataUrl = canvas.toDataURL('image/png');
+        lastSavedBitmapRef.current = dataUrl;
+        onSaveBitmap(dataUrl);
       },
       redo: () => {
         const canvas = canvasRef.current;
@@ -103,11 +106,17 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
         historyIdxRef.current += 1;
         ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
         notifyHistory();
-        onSaveBitmap(canvas.toDataURL('image/png'));
+        const dataUrl = canvas.toDataURL('image/png');
+        lastSavedBitmapRef.current = dataUrl;
+        onSaveBitmap(dataUrl);
       },
     }));
 
     useEffect(() => {
+      if (bitmap && bitmap === lastSavedBitmapRef.current) {
+        return;
+      }
+
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -251,7 +260,9 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
       atkinsonDither(imgData);
       ctx.putImageData(imgData, 0, 0);
       pushHistory(ctx);
-      onSaveBitmap(canvas.toDataURL('image/png'));
+      const dataUrl = canvas.toDataURL('image/png');
+      lastSavedBitmapRef.current = dataUrl;
+      onSaveBitmap(dataUrl);
     };
 
     const handlePointerUp = () => {

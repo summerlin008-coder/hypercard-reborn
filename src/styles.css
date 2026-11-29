@@ -438,6 +438,8 @@ body {
   height: 342px;
   image-rendering: pixelated;
   pointer-events: none;
+  touch-action: none;
+  user-select: none;
   z-index: 1;
 }
 
