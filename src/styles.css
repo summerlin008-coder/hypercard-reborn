@@ -667,3 +667,199 @@ body {
     align-items: flex-start;
   }
 }
+
+/* === v3 Pro Studio & Modals === */
+.workspace {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.palette-divider {
+  height: 1px;
+  background: var(--border-color, #000);
+  margin: 6px 0;
+  opacity: 0.4;
+}
+
+.pattern-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.pattern-btn {
+  font-size: 11px;
+  padding: 3px 4px;
+  text-align: center;
+}
+
+.undo-redo-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.undo-redo-row .palette-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.snippet-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.snippet-btn {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+/* Dither Studio Modal */
+.dither-modal {
+  width: min(620px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.dither-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dither-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dither-label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.dither-upload-btn {
+  cursor: pointer;
+}
+
+.dither-preview-wrap {
+  border: 2px solid currentColor;
+  padding: 4px;
+  background: #fff;
+  color: #000;
+}
+
+.dither-preview-wrap.drag-over {
+  outline: 3px dashed #ff6b1a;
+}
+
+.dither-preview-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.dither-split-badges {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  padding-top: 4px;
+  font-weight: 600;
+}
+
+.dither-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dither-slider-row {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.dither-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Storyboard SVG Link Graph */
+.storyboard-graph-wrap {
+  padding: 10px 12px 4px;
+  border-bottom: 1px solid currentColor;
+}
+
+.storyboard-graph-title {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.storyboard-svg {
+  width: 100%;
+  max-height: 190px;
+  display: block;
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.sb-node-rect {
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 1.5;
+}
+
+.sb-node.active .sb-node-rect {
+  stroke-width: 3;
+  fill: #e8e8e8;
+}
+
+.sb-node-title {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #000000;
+}
+
+.sb-node-sub {
+  font-size: 9px;
+  fill: #333333;
+}
+
+.sb-edge-path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+
+.sb-arrowhead {
+  fill: currentColor;
+}
+
+.theme-kiroween .sb-node-rect {
+  fill: #12151f;
+  stroke: #ff7b29;
+}
+
+.theme-kiroween .sb-node.active .sb-node-rect {
+  fill: #24162c;
+  stroke: #39ff14;
+}
+
+.theme-kiroween .sb-node-title {
+  fill: #f5e6d3;
+}
+
+.theme-kiroween .sb-node-sub {
+  fill: #ff9c59;
+}

@@ -56,3 +56,26 @@ describe('atkinsonDither', () => {
     expect(whiteCount).toBeGreaterThan(0);
   });
 });
+
+import { generateSampleImage } from './dither';
+
+describe('atkinsonDither v3 threshold, contrast, and samples', () => {
+  it('respects custom threshold values', () => {
+    const buf = {
+      width: 2,
+      height: 1,
+      data: new Uint8ClampedArray([100, 100, 100, 255, 100, 100, 100, 255]),
+    };
+    atkinsonDither(buf, 80, 1.0);
+    expect(buf.data[0]).toBe(255);
+  });
+
+  it('generates deterministic 512x342 procedural sample images', () => {
+    const castle = generateSampleImage('haunted-castle');
+    const portrait = generateSampleImage('retro-portrait');
+    expect(castle.width).toBe(512);
+    expect(castle.height).toBe(342);
+    expect(castle.data.length).toBe(512 * 342 * 4);
+    expect(portrait.data.length).toBe(512 * 342 * 4);
+  });
+});

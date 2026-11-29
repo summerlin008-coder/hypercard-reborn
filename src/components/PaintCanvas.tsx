@@ -1,167 +1,247 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { atkinsonDither } from '../engine/dither';
 
 export type PaintTool = 'select' | 'pencil' | 'brush' | 'eraser' | 'line' | 'rect';
+export type PaintPattern = 'solid' | 'checker' | 'hstripes' | 'brick';
+
+export interface PaintCanvasHandle {
+  undo: () => void;
+  redo: () => void;
+}
 
 interface PaintCanvasProps {
   bitmap?: string;
   active: boolean;
   tool: PaintTool;
+  pattern: PaintPattern;
   onSaveBitmap: (dataUrl: string) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
 }
 
-export const PaintCanvas: React.FC<PaintCanvasProps> = ({
-  bitmap,
-  active,
-  tool,
-  onSaveBitmap,
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const snapshotRef = useRef<ImageData | null>(null);
-  const startRef = useRef<{ x: number; y: number } | null>(null);
-  const [drawing, setDrawing] = useState(false);
+const MAX_HISTORY = 20;
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+function isPatternPixel(x: number, y: number, pattern: PaintPattern): boolean {
+  if (pattern === 'solid') return true;
+  if (pattern === 'checker') return (x + y) % 2 === 0;
+  if (pattern === 'hstripes') return y % 2 === 0;
+  // brick
+  const row = Math.floor(y / 4);
+  const offset = (row % 2) * 4;
+  return y % 4 === 0 || (x + offset) % 8 === 0;
+}
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 512, 342);
+function fillPatternRect(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  pattern: PaintPattern,
+) {
+  const rx = Math.max(0, Math.min(x0, x0 + w));
+  const ry = Math.max(0, Math.min(y0, y0 + h));
+  const rw = Math.min(512 - rx, Math.abs(w));
+  const rh = Math.min(342 - ry, Math.abs(h));
+  if (rw <= 0 || rh <= 0) return;
 
-    if (bitmap) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0, 512, 342);
-      };
-      img.src = bitmap;
-    }
-  }, [bitmap]);
+  if (pattern === 'solid') {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(rx, ry, rw, rh);
+    return;
+  }
 
-  const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = 512 / rect.width;
-    const scaleY = 342 / rect.height;
-    return {
-      x: Math.round((e.clientX - rect.left) * scaleX),
-      y: Math.round((e.clientY - rect.top) * scaleY),
-    };
-  };
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!active || tool === 'select') return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-
-    canvas.setPointerCapture(e.pointerId);
-    const pos = getCoords(e);
-    startRef.current = pos;
-    setDrawing(true);
-
-    if (tool === 'line' || tool === 'rect') {
-      snapshotRef.current = ctx.getImageData(0, 0, 512, 342);
-      return;
-    }
-
-    ctx.fillStyle = tool === 'eraser' ? '#ffffff' : '#000000';
-    const size = tool === 'pencil' ? 2 : tool === 'brush' ? 6 : 12;
-    ctx.fillRect(pos.x - Math.floor(size / 2), pos.y - Math.floor(size / 2), size, size);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing || !active || tool === 'select') return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx || !startRef.current) return;
-
-    const pos = getCoords(e);
-
-    if (tool === 'line' || tool === 'rect') {
-      if (snapshotRef.current) {
-        ctx.putImageData(snapshotRef.current, 0, 0);
+  ctx.fillStyle = '#000000';
+  for (let py = ry; py < ry + rh; py++) {
+    for (let px = rx; px < rx + rw; px++) {
+      if (isPatternPixel(px, py, pattern)) {
+        ctx.fillRect(px, py, 1, 1);
       }
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = 2;
-      if (tool === 'line') {
-        ctx.beginPath();
-        ctx.moveTo(startRef.current.x, startRef.current.y);
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
+    }
+  }
+}
+
+export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(
+  ({ bitmap, active, tool, pattern, onSaveBitmap, onHistoryChange }, ref) => {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const snapshotRef = useRef<ImageData | null>(null);
+    const startRef = useRef<{ x: number; y: number } | null>(null);
+    const historyRef = useRef<ImageData[]>([]);
+    const historyIdxRef = useRef<number>(-1);
+    const [drawing, setDrawing] = useState(false);
+
+    const notifyHistory = () => {
+      onHistoryChange?.(historyIdxRef.current > 0, historyIdxRef.current < historyRef.current.length - 1);
+    };
+
+    const pushHistory = (ctx: CanvasRenderingContext2D) => {
+      const snap = ctx.getImageData(0, 0, 512, 342);
+      const next = historyRef.current.slice(0, historyIdxRef.current + 1);
+      next.push(snap);
+      if (next.length > MAX_HISTORY) {
+        next.shift();
+      }
+      historyRef.current = next;
+      historyIdxRef.current = next.length - 1;
+      notifyHistory();
+    };
+
+    useImperativeHandle(ref, () => ({
+      undo: () => {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d');
+        if (!canvas || !ctx || historyIdxRef.current <= 0) return;
+        historyIdxRef.current -= 1;
+        ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+        notifyHistory();
+        onSaveBitmap(canvas.toDataURL('image/png'));
+      },
+      redo: () => {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d');
+        if (!canvas || !ctx || historyIdxRef.current >= historyRef.current.length - 1) return;
+        historyIdxRef.current += 1;
+        ctx.putImageData(historyRef.current[historyIdxRef.current], 0, 0);
+        notifyHistory();
+        onSaveBitmap(canvas.toDataURL('image/png'));
+      },
+    }));
+
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 512, 342);
+
+      if (bitmap) {
+        const img = new Image();
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, 512, 342);
+          historyRef.current = [ctx.getImageData(0, 0, 512, 342)];
+          historyIdxRef.current = 0;
+          notifyHistory();
+        };
+        img.src = bitmap;
       } else {
-        const w = pos.x - startRef.current.x;
-        const h = pos.y - startRef.current.y;
-        ctx.strokeRect(startRef.current.x, startRef.current.y, w, h);
+        historyRef.current = [ctx.getImageData(0, 0, 512, 342)];
+        historyIdxRef.current = 0;
+        notifyHistory();
       }
-      return;
-    }
+    }, [bitmap]);
 
-    ctx.strokeStyle = tool === 'eraser' ? '#ffffff' : '#000000';
-    ctx.lineWidth = tool === 'pencil' ? 2 : tool === 'brush' ? 6 : 12;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(startRef.current.x, startRef.current.y);
-    ctx.lineTo(pos.x, pos.y);
-    ctx.stroke();
-    startRef.current = pos;
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing) return;
-    const canvas = canvasRef.current;
-    if (canvas) {
-      canvas.releasePointerCapture(e.pointerId);
-      onSaveBitmap(canvas.toDataURL('image/png'));
-    }
-    setDrawing(false);
-    startRef.current = null;
-    snapshotRef.current = null;
-  };
-
-  return (
-    <canvas
-      ref={canvasRef}
-      width={512}
-      height={342}
-      className={`card-paint-canvas ${active && tool !== 'select' ? 'painting' : ''}`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-    />
-  );
-};
-
-export function ditherImageFileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid image file'));
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 512;
-        canvas.height = 342;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas 2D unavailable'));
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 512, 342);
-        // Fit image preserving aspect ratio
-        const scale = Math.min(512 / img.width, 342 / img.height);
-        const w = Math.round(img.width * scale);
-        const h = Math.round(img.height * scale);
-        const x = Math.round((512 - w) / 2);
-        const y = Math.round((342 - h) / 2);
-        ctx.drawImage(img, x, y, w, h);
-        const imageData = ctx.getImageData(0, 0, 512, 342);
-        atkinsonDither(imageData);
-        ctx.putImageData(imageData, 0, 0);
-        resolve(canvas.toDataURL('image/png'));
+    const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current!;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = 512 / rect.width;
+      const scaleY = 342 / rect.height;
+      return {
+        x: Math.round((e.clientX - rect.left) * scaleX),
+        y: Math.round((e.clientY - rect.top) * scaleY),
       };
-      img.src = String(reader.result);
     };
-    reader.readAsDataURL(file);
-  });
-}
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!active || tool === 'select') return;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) return;
+
+      canvas.setPointerCapture(e.pointerId);
+      const pos = getCoords(e);
+      startRef.current = pos;
+      setDrawing(true);
+
+      if (tool === 'line' || tool === 'rect') {
+        snapshotRef.current = ctx.getImageData(0, 0, 512, 342);
+        return;
+      }
+
+      if (tool === 'eraser') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(pos.x - 6, pos.y - 6, 12, 12);
+      } else if (tool === 'pencil') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(pos.x - 1, pos.y - 1, 2, 2);
+      } else {
+        fillPatternRect(ctx, pos.x - 3, pos.y - 3, 6, 6, pattern);
+      }
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!drawing || !active || tool === 'select') return;
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx || !startRef.current) return;
+
+      const pos = getCoords(e);
+
+      if (tool === 'line' || tool === 'rect') {
+        if (snapshotRef.current) {
+          ctx.putImageData(snapshotRef.current, 0, 0);
+        }
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        if (tool === 'line') {
+          ctx.beginPath();
+          ctx.moveTo(startRef.current.x, startRef.current.y);
+          ctx.lineTo(pos.x, pos.y);
+          ctx.stroke();
+        } else {
+          const w = pos.x - startRef.current.x;
+          const h = pos.y - startRef.current.y;
+          if (pattern === 'solid') {
+            ctx.strokeRect(startRef.current.x, startRef.current.y, w, h);
+          } else {
+            fillPatternRect(ctx, startRef.current.x, startRef.current.y, w, h, pattern);
+            ctx.strokeRect(startRef.current.x, startRef.current.y, w, h);
+          }
+        }
+        return;
+      }
+
+      if (tool === 'eraser') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(pos.x - 6, pos.y - 6, 12, 12);
+      } else if (tool === 'pencil') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(pos.x - 1, pos.y - 1, 2, 2);
+      } else {
+        fillPatternRect(ctx, pos.x - 3, pos.y - 3, 6, 6, pattern);
+      }
+    };
+
+    const commitCanvas = () => {
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (!canvas || !ctx) return;
+
+      const imgData = ctx.getImageData(0, 0, 512, 342);
+      atkinsonDither(imgData);
+      ctx.putImageData(imgData, 0, 0);
+      pushHistory(ctx);
+      onSaveBitmap(canvas.toDataURL('image/png'));
+    };
+
+    const handlePointerUp = () => {
+      if (!drawing) return;
+      setDrawing(false);
+      startRef.current = null;
+      snapshotRef.current = null;
+      commitCanvas();
+    };
+
+    return (
+      <canvas
+        ref={canvasRef}
+        width={512}
+        height={342}
+        className={`paint-canvas ${active && tool !== 'select' ? 'paint-active' : ''}`}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+      />
+    );
+  },
+);

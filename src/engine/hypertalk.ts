@@ -334,3 +334,58 @@ export function executeHyperTalk(script: string, initialStack: Stack): Execution
 
   return { stack, dialogs, beeps, sounds, trace, errors };
 }
+
+export interface CardLinkEdge {
+  fromIndex: number;
+  toIndex: number;
+  label: string;
+}
+
+/**
+ * Extracts directed navigation links (`go next`, `go prev`, `go to card "..."`,
+ * `go to card <N>`) from all objects and card scripts for the Storyboard graph.
+ */
+export function extractCardLinks(cards: Card[]): CardLinkEdge[] {
+  const edges: CardLinkEdge[] = [];
+  const seen = new Set<string>();
+
+  const addEdge = (fromIndex: number, toIndex: number, label: string) => {
+    if (toIndex < 0 || toIndex >= cards.length) return;
+    const key = `${fromIndex}->${toIndex}:${label}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ fromIndex, toIndex, label });
+  };
+
+  cards.forEach((card, fromIndex) => {
+    const scripts = card.buttons.map((b) => b.script || '');
+    for (const script of scripts) {
+      for (const rawLine of script.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (/^go\s+next\b/i.test(line)) {
+          addEdge(fromIndex, (fromIndex + 1) % cards.length, 'next');
+        } else if (/^go\s+prev(?:ious)?\b/i.test(line)) {
+          addEdge(fromIndex, (fromIndex - 1 + cards.length) % cards.length, 'prev');
+        } else {
+          const nameMatch = line.match(/^go\s+(?:to\s+)?card\s+"([^"]+)"/i);
+          if (nameMatch) {
+            const targetIdx = cards.findIndex(
+              (c) => c.name.toLowerCase() === nameMatch[1].toLowerCase(),
+            );
+            if (targetIdx !== -1) {
+              addEdge(fromIndex, targetIdx, nameMatch[1]);
+            }
+          } else {
+            const numMatch = line.match(/^go\s+(?:to\s+)?card\s+(\d+)\b/i);
+            if (numMatch) {
+              const targetIdx = Number(numMatch[1]) - 1;
+              addEdge(fromIndex, targetIdx, `card ${numMatch[1]}`);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  return edges;
+}

@@ -138,3 +138,46 @@ describe('executeHyperTalk', () => {
     expect(res.errors[0]).toContain('Unknown HyperTalk command');
   });
 });
+
+import { extractCardLinks } from './hypertalk';
+import type { Card } from '../types';
+
+describe('extractCardLinks (Storyboard SVG graph)', () => {
+  it('extracts go next, go prev, go to card by name and by number', () => {
+    const cards: Card[] = [
+      {
+        id: 'c1',
+        name: 'Foyer',
+        buttons: [
+          { id: 'b1', name: 'Next', label: 'Next', x: 0, y: 0, width: 80, height: 24, visible: true, script: 'go next' },
+          { id: 'b2', name: 'Jump', label: 'Jump', x: 0, y: 30, width: 80, height: 24, visible: true, script: 'go to card "Attic"' },
+        ],
+        fields: [],
+      },
+      {
+        id: 'c2',
+        name: 'Hallway',
+        buttons: [
+          { id: 'b3', name: 'Back', label: 'Back', x: 0, y: 0, width: 80, height: 24, visible: true, script: 'go prev' },
+        ],
+        fields: [],
+      },
+      {
+        id: 'c3',
+        name: 'Attic',
+        buttons: [
+          { id: 'b4', name: 'Home', label: 'Home', x: 0, y: 0, width: 80, height: 24, visible: true, script: 'go to card 1' },
+        ],
+        fields: [],
+      },
+    ];
+
+    const edges = extractCardLinks(cards);
+    expect(edges).toEqual([
+      { fromIndex: 0, toIndex: 1, label: 'next' },
+      { fromIndex: 0, toIndex: 2, label: 'Attic' },
+      { fromIndex: 1, toIndex: 0, label: 'prev' },
+      { fromIndex: 2, toIndex: 0, label: 'card 1' },
+    ]);
+  });
+});

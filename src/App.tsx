@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ditherImageFileToDataUrl, PaintCanvas, PaintTool } from './components/PaintCanvas';
+import { DitherModal } from './components/DitherModal';
+import { PaintCanvas, PaintCanvasHandle, PaintPattern, PaintTool } from './components/PaintCanvas';
 import { StoryboardModal } from './components/StoryboardModal';
 import { BUILT_IN_STACKS, createHauntedStack } from './data/stacks';
 import { playClick, playSoundEffect } from './engine/audio';
@@ -24,7 +25,12 @@ export default function App() {
   const [dialogs, setDialogs] = useState<string[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>('Ready');
   const [paintTool, setPaintTool] = useState<PaintTool>('select');
+  const [paintPattern, setPaintPattern] = useState<PaintPattern>('solid');
+  const [canUndo, setCanUndo] = useState<boolean>(false);
+  const [canRedo, setCanRedo] = useState<boolean>(false);
+  const [showDitherModal, setShowDitherModal] = useState<boolean>(false);
   const [showStoryboard, setShowStoryboard] = useState<boolean>(false);
+  const paintRef = useRef<PaintCanvasHandle | null>(null);
   const [traceLog, setTraceLog] = useState<string[]>([]);
   const [dragState, setDragState] = useState<{
     type: 'button' | 'field';
@@ -35,7 +41,6 @@ export default function App() {
     origY: number;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const ditherInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -299,6 +304,15 @@ export default function App() {
                 </button>
                 <button onClick={handleAddButton}>+ Add Button</button>
                 <button onClick={handleAddField}>+ Add Field</button>
+                <button
+                  onClick={() => {
+                    setMode('author');
+                    setShowDitherModal(true);
+                    setOpenMenu(null);
+                  }}
+                >
+                  Photo Dither Studio...
+                </button>
               </div>
             )}
           </div>
@@ -376,6 +390,46 @@ export default function App() {
                 {label}
               </button>
             ))}
+            <div className="palette-divider" />
+            <div className="palette-title">Pattern</div>
+            <div className="pattern-grid">
+              {(
+                [
+                  ['solid', 'Solid'],
+                  ['checker', '50%'],
+                  ['hstripes', 'Lines'],
+                  ['brick', 'Brick'],
+                ] as const
+              ).map(([patId, label]) => (
+                <button
+                  key={patId}
+                  type="button"
+                  className={`palette-btn pattern-btn ${paintPattern === patId ? 'active' : ''}`}
+                  onClick={() => setPaintPattern(patId)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="palette-divider" />
+            <div className="undo-redo-row">
+              <button
+                type="button"
+                className="palette-btn"
+                disabled={!canUndo}
+                onClick={() => paintRef.current?.undo()}
+              >
+                ↶ Undo
+              </button>
+              <button
+                type="button"
+                className="palette-btn"
+                disabled={!canRedo}
+                onClick={() => paintRef.current?.redo()}
+              >
+                ↷ Redo
+              </button>
+            </div>
             <button
               type="button"
               className="palette-btn"
@@ -386,28 +440,10 @@ export default function App() {
             <button
               type="button"
               className="palette-btn"
-              onClick={() => ditherInputRef.current?.click()}
+              onClick={() => setShowDitherModal(true)}
             >
               🖼 Dither Img
             </button>
-            <input
-              ref={ditherInputRef}
-              type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
-              onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                try {
-                  const dataUrl = await ditherImageFileToDataUrl(file);
-                  updateCurrentCard((c) => ({ ...c, bitmap: dataUrl }));
-                  setStatusMsg('Atkinson-dithered image imported');
-                } catch {
-                  setStatusMsg('Failed to import image');
-                }
-                e.target.value = '';
-              }}
-            />
           </aside>
         )}
 
@@ -444,10 +480,16 @@ export default function App() {
             onPointerUp={() => setDragState(null)}
           >
             <PaintCanvas
+              ref={paintRef}
               bitmap={currentCard.bitmap}
               active={mode === 'author'}
               tool={paintTool}
+              pattern={paintPattern}
               onSaveBitmap={(dataUrl) => updateCurrentCard((c) => ({ ...c, bitmap: dataUrl }))}
+              onHistoryChange={(u, r) => {
+                setCanUndo(u);
+                setCanRedo(r);
+              }}
             />
             {currentCard.fields.map((field) => (
               <textarea
@@ -610,6 +652,37 @@ export default function App() {
                     />
                   </div>
                 </div>
+                <label>HyperTalk Snippets (1-Click Insert)</label>
+                <div className="snippet-palette">
+                  {(
+                    [
+                      ['Go Next', 'go next'],
+                      ['Go To Card', 'go to card "Foyer"'],
+                      ['Answer Dialog', 'answer "Boo! You found a clue."'],
+                      ['Play Spooky', 'play spooky'],
+                      ['Play Melody', 'play melody "C4 E4 G4 C5"'],
+                      ['If Flag', 'if flag "hasKey" is "true" then\n  answer "Unlocked!"\nend if'],
+                    ] as const
+                  ).map(([label, snippet]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="hc-btn snippet-btn"
+                      onClick={() =>
+                        updateCurrentCard((c) => ({
+                          ...c,
+                          buttons: c.buttons.map((b) =>
+                            b.id === selectedButton.id
+                              ? { ...b, script: b.script ? `${b.script}\n${snippet}` : snippet }
+                              : b,
+                          ),
+                        }))
+                      }
+                    >
+                      + {label}
+                    </button>
+                  ))}
+                </div>
                 <label>HyperTalk Script</label>
                 <textarea
                   value={selectedButton.script}
@@ -729,9 +802,23 @@ export default function App() {
 
       {showStoryboard && (
         <StoryboardModal
-          stack={stack}
-          onSelectCard={(idx) => setStack((p) => ({ ...p, currentCardIndex: idx }))}
+          cards={stack.cards}
+          currentCardIndex={stack.currentCardIndex}
+          onSelectCard={(idx) => {
+            setStack((p) => ({ ...p, currentCardIndex: idx }));
+            setSelection(null);
+          }}
           onClose={() => setShowStoryboard(false)}
+        />
+      )}
+
+      {showDitherModal && (
+        <DitherModal
+          onClose={() => setShowDitherModal(false)}
+          onApply={(dataUrl) => {
+            updateCurrentCard((c) => ({ ...c, bitmap: dataUrl }));
+            setStatusMsg('Applied 1-bit Atkinson dithered artwork to card');
+          }}
         />
       )}
 
