@@ -1,0 +1,579 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { BUILT_IN_STACKS, createHauntedStack } from './data/stacks';
+import { executeHyperTalk } from './engine/hypertalk';
+import { CardButton, CardField, Stack, StudioMode, ThemeMode } from './types';
+import { decodeStackFromHash, encodeStackToHash, playMacBeep } from './utils/storage';
+
+type Selection =
+  | { type: 'button'; id: string }
+  | { type: 'field'; id: string }
+  | null;
+
+export default function App() {
+  const [stack, setStack] = useState<Stack>(() => {
+    const fromHash = decodeStackFromHash(window.location.hash);
+    return fromHash ?? createHauntedStack();
+  });
+  const [theme, setTheme] = useState<ThemeMode>('classic');
+  const [mode, setMode] = useState<StudioMode>('browse');
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [dialogs, setDialogs] = useState<string[]>([]);
+  const [statusMsg, setStatusMsg] = useState<string>('Ready');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  const currentCard = stack.cards[stack.currentCardIndex] ?? stack.cards[0];
+
+  const handleRunScript = (script: string) => {
+    const result = executeHyperTalk(script, stack);
+    setStack(result.stack);
+    for (let i = 0; i < result.beeps; i++) {
+      playMacBeep();
+    }
+    if (result.dialogs.length > 0) {
+      setDialogs((prev) => [...prev, ...result.dialogs]);
+    }
+    if (result.errors.length > 0) {
+      setStatusMsg(`HyperTalk Error: ${result.errors[0]}`);
+    } else {
+      setStatusMsg('Executed HyperTalk');
+    }
+  };
+
+  const updateCurrentCard = (updater: (card: typeof currentCard) => typeof currentCard) => {
+    setStack((prev) => ({
+      ...prev,
+      cards: prev.cards.map((c, idx) => (idx === prev.currentCardIndex ? updater(c) : c)),
+    }));
+  };
+
+  const handleFieldChange = (fieldId: string, text: string) => {
+    updateCurrentCard((card) => ({
+      ...card,
+      fields: card.fields.map((f) => (f.id === fieldId ? { ...f, text } : f)),
+    }));
+  };
+
+  const handleAddButton = () => {
+    const id = `btn-${Date.now()}`;
+    const newBtn: CardButton = {
+      id,
+      name: `button${currentCard.buttons.length + 1}`,
+      label: 'New Button',
+      x: 40,
+      y: 200,
+      width: 140,
+      height: 36,
+      visible: true,
+      script: 'play beep\nanswer "Clicked!"',
+    };
+    updateCurrentCard((card) => ({ ...card, buttons: [...card.buttons, newBtn] }));
+    setSelection({ type: 'button', id });
+    setMode('author');
+    setOpenMenu(null);
+  };
+
+  const handleAddField = () => {
+    const id = `fld-${Date.now()}`;
+    const newField: CardField = {
+      id,
+      name: `field${currentCard.fields.length + 1}`,
+      x: 40,
+      y: 120,
+      width: 240,
+      height: 48,
+      text: 'Editable text...',
+      readOnly: false,
+    };
+    updateCurrentCard((card) => ({ ...card, fields: [...card.fields, newField] }));
+    setSelection({ type: 'field', id });
+    setMode('author');
+    setOpenMenu(null);
+  };
+
+  const handleNewCard = () => {
+    const newCard = {
+      id: `card-${Date.now()}`,
+      name: `Card ${stack.cards.length + 1}`,
+      fields: [],
+      buttons: [],
+    };
+    setStack((prev) => ({
+      ...prev,
+      cards: [...prev.cards, newCard],
+      currentCardIndex: prev.cards.length,
+    }));
+    setSelection(null);
+    setOpenMenu(null);
+  };
+
+  const handleDeleteCard = () => {
+    if (stack.cards.length <= 1) {
+      setStatusMsg('Cannot delete the only card in stack');
+      setOpenMenu(null);
+      return;
+    }
+    setStack((prev) => {
+      const nextCards = prev.cards.filter((_, idx) => idx !== prev.currentCardIndex);
+      return {
+        ...prev,
+        cards: nextCards,
+        currentCardIndex: Math.max(0, prev.currentCardIndex - 1),
+      };
+    });
+    setSelection(null);
+    setOpenMenu(null);
+  };
+
+  const handleShareUrl = async () => {
+    const hash = encodeStackToHash(stack);
+    window.location.hash = hash;
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setStatusMsg('Shareable #stack= URL copied to clipboard');
+    } catch {
+      setStatusMsg('Updated URL hash (#stack=...)');
+    }
+    setOpenMenu(null);
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(stack, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${stack.id || 'hypercard-stack'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg('Exported stack JSON');
+    setOpenMenu(null);
+  };
+
+  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Stack;
+        if (parsed && Array.isArray(parsed.cards) && parsed.cards.length > 0) {
+          setStack(parsed);
+          setSelection(null);
+          setStatusMsg(`Imported "${parsed.name}"`);
+        } else {
+          setStatusMsg('Invalid stack JSON');
+        }
+      } catch {
+        setStatusMsg('Failed to parse JSON');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const selectedButton =
+    selection?.type === 'button'
+      ? currentCard.buttons.find((b) => b.id === selection.id)
+      : undefined;
+
+  const selectedField =
+    selection?.type === 'field'
+      ? currentCard.fields.find((f) => f.id === selection.id)
+      : undefined;
+
+  return (
+    <div className="app-shell" data-theme={theme} onClick={() => setOpenMenu(null)}>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json"
+        style={{ display: 'none' }}
+        onChange={handleImportJson}
+      />
+
+      {/* Classic Mac Menu Bar */}
+      <header className="menubar" onClick={(e) => e.stopPropagation()}>
+        <div className="menubar-left">
+          <span className="apple-mark"></span>
+
+          <div className="menu-item">
+            <button
+              className={`menu-trigger ${openMenu === 'file' ? 'active' : ''}`}
+              onClick={() => setOpenMenu(openMenu === 'file' ? null : 'file')}
+            >
+              File
+            </button>
+            {openMenu === 'file' && (
+              <div className="menu-dropdown">
+                <button onClick={handleShareUrl}>Share via URL Hash</button>
+                <button onClick={handleExportJson}>Export Stack JSON...</button>
+                <button onClick={() => fileInputRef.current?.click()}>Import Stack JSON...</button>
+              </div>
+            )}
+          </div>
+
+          <div className="menu-item">
+            <button
+              className={`menu-trigger ${openMenu === 'edit' ? 'active' : ''}`}
+              onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
+            >
+              Edit
+            </button>
+            {openMenu === 'edit' && (
+              <div className="menu-dropdown">
+                <button onClick={handleNewCard}>New Card</button>
+                <button onClick={handleDeleteCard}>Delete Current Card</button>
+              </div>
+            )}
+          </div>
+
+          <div className="menu-item">
+            <button
+              className={`menu-trigger ${openMenu === 'go' ? 'active' : ''}`}
+              onClick={() => setOpenMenu(openMenu === 'go' ? null : 'go')}
+            >
+              Go
+            </button>
+            {openMenu === 'go' && (
+              <div className="menu-dropdown">
+                <button onClick={() => { handleRunScript('go prev'); setOpenMenu(null); }}>
+                  Prev Card
+                </button>
+                <button onClick={() => { handleRunScript('go next'); setOpenMenu(null); }}>
+                  Next Card
+                </button>
+                <button
+                  onClick={() => {
+                    setStack((p) => ({ ...p, currentCardIndex: 0 }));
+                    setOpenMenu(null);
+                  }}
+                >
+                  First Card
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="menu-item">
+            <button
+              className={`menu-trigger ${openMenu === 'tools' ? 'active' : ''}`}
+              onClick={() => setOpenMenu(openMenu === 'tools' ? null : 'tools')}
+            >
+              Tools
+            </button>
+            {openMenu === 'tools' && (
+              <div className="menu-dropdown">
+                <button onClick={() => { setMode('browse'); setOpenMenu(null); }}>
+                  Browse Mode
+                </button>
+                <button onClick={() => { setMode('author'); setOpenMenu(null); }}>
+                  Author Mode
+                </button>
+                <button onClick={handleAddButton}>+ Add Button</button>
+                <button onClick={handleAddField}>+ Add Field</button>
+              </div>
+            )}
+          </div>
+
+          <div className="menu-item">
+            <button
+              className={`menu-trigger ${openMenu === 'stacks' ? 'active' : ''}`}
+              onClick={() => setOpenMenu(openMenu === 'stacks' ? null : 'stacks')}
+            >
+              Stacks
+            </button>
+            {openMenu === 'stacks' && (
+              <div className="menu-dropdown">
+                {BUILT_IN_STACKS.map((s) => (
+                  <button
+                    key={s.id}
+                    onClick={() => {
+                      setStack(s.create());
+                      setSelection(null);
+                      setStatusMsg(`Loaded "${s.name}"`);
+                      setOpenMenu(null);
+                    }}
+                  >
+                    {s.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="menubar-right">
+          <button
+            className={`pill-btn ${mode === 'browse' ? 'active' : ''}`}
+            onClick={() => setMode('browse')}
+          >
+            Browse
+          </button>
+          <button
+            className={`pill-btn ${mode === 'author' ? 'active' : ''}`}
+            onClick={() => setMode('author')}
+          >
+            Author
+          </button>
+          <button
+            className="pill-btn"
+            onClick={() => setTheme((t) => (t === 'classic' ? 'crt' : 'classic'))}
+          >
+            {theme === 'classic' ? '1987 Classic 1-Bit' : 'Kiroween Midnight CRT'}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <main className="workspace">
+        <section className="mac-window">
+          <div className="window-titlebar">
+            <span className="titlebar-label">
+              {stack.name} — {currentCard.name} ({stack.currentCardIndex + 1}/{stack.cards.length})
+            </span>
+          </div>
+
+          <div className="card-canvas" onClick={() => mode === 'author' && setSelection(null)}>
+            {currentCard.fields.map((field) => (
+              <textarea
+                key={field.id}
+                className={`hc-field ${
+                  mode === 'author' && selection?.type === 'field' && selection.id === field.id
+                    ? 'selected'
+                    : ''
+                }`}
+                style={{
+                  left: field.x,
+                  top: field.y,
+                  width: field.width,
+                  height: field.height,
+                }}
+                value={field.text}
+                readOnly={mode === 'browse' && field.readOnly}
+                onClick={(e) => {
+                  if (mode === 'author') {
+                    e.stopPropagation();
+                    setSelection({ type: 'field', id: field.id });
+                  }
+                }}
+                onChange={(e) => handleFieldChange(field.id, e.target.value)}
+              />
+            ))}
+
+            {currentCard.buttons.map((btn) => {
+              if (!btn.visible && mode === 'browse') return null;
+              return (
+                <button
+                  key={btn.id}
+                  className={`hc-button ${!btn.visible ? 'hidden-author' : ''} ${
+                    mode === 'author' && selection?.type === 'button' && selection.id === btn.id
+                      ? 'selected'
+                      : ''
+                  }`}
+                  style={{
+                    left: btn.x,
+                    top: btn.y,
+                    width: btn.width,
+                    height: btn.height,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (mode === 'author') {
+                      setSelection({ type: 'button', id: btn.id });
+                    } else {
+                      handleRunScript(btn.script);
+                    }
+                  }}
+                >
+                  {btn.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="window-statusbar">
+            <span>{statusMsg}</span>
+            <span>Mode: {mode.toUpperCase()}</span>
+          </div>
+        </section>
+
+        {/* Author Mode Inspector */}
+        {mode === 'author' && (
+          <aside className="inspector">
+            <h3>Author Inspector</h3>
+            {!selection && (
+              <p>
+                Click any button or field on the card to edit its properties and HyperTalk script,
+                or use <strong>Tools</strong> to add new elements.
+              </p>
+            )}
+
+            {selectedButton && (
+              <div>
+                <label>Button Name (for scripts)</label>
+                <input
+                  value={selectedButton.name}
+                  onChange={(e) =>
+                    updateCurrentCard((c) => ({
+                      ...c,
+                      buttons: c.buttons.map((b) =>
+                        b.id === selectedButton.id ? { ...b, name: e.target.value } : b
+                      ),
+                    }))
+                  }
+                />
+                <label>Label</label>
+                <input
+                  value={selectedButton.label}
+                  onChange={(e) =>
+                    updateCurrentCard((c) => ({
+                      ...c,
+                      buttons: c.buttons.map((b) =>
+                        b.id === selectedButton.id ? { ...b, label: e.target.value } : b
+                      ),
+                    }))
+                  }
+                />
+                <div className="inspector-row">
+                  <div>
+                    <label>X</label>
+                    <input
+                      type="number"
+                      value={selectedButton.x}
+                      onChange={(e) =>
+                        updateCurrentCard((c) => ({
+                          ...c,
+                          buttons: c.buttons.map((b) =>
+                            b.id === selectedButton.id ? { ...b, x: Number(e.target.value) } : b
+                          ),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label>Y</label>
+                    <input
+                      type="number"
+                      value={selectedButton.y}
+                      onChange={(e) =>
+                        updateCurrentCard((c) => ({
+                          ...c,
+                          buttons: c.buttons.map((b) =>
+                            b.id === selectedButton.id ? { ...b, y: Number(e.target.value) } : b
+                          ),
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+                <label>HyperTalk Script</label>
+                <textarea
+                  value={selectedButton.script}
+                  onChange={(e) =>
+                    updateCurrentCard((c) => ({
+                      ...c,
+                      buttons: c.buttons.map((b) =>
+                        b.id === selectedButton.id ? { ...b, script: e.target.value } : b
+                      ),
+                    }))
+                  }
+                />
+                <div className="inspector-actions">
+                  <button
+                    className="pill-btn"
+                    onClick={() => {
+                      updateCurrentCard((c) => ({
+                        ...c,
+                        buttons: c.buttons.filter((b) => b.id !== selectedButton.id),
+                      }));
+                      setSelection(null);
+                    }}
+                  >
+                    Delete Button
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {selectedField && (
+              <div>
+                <label>Field Name (for scripts)</label>
+                <input
+                  value={selectedField.name}
+                  onChange={(e) =>
+                    updateCurrentCard((c) => ({
+                      ...c,
+                      fields: c.fields.map((f) =>
+                        f.id === selectedField.id ? { ...f, name: e.target.value } : f
+                      ),
+                    }))
+                  }
+                />
+                <div className="inspector-row">
+                  <div>
+                    <label>X</label>
+                    <input
+                      type="number"
+                      value={selectedField.x}
+                      onChange={(e) =>
+                        updateCurrentCard((c) => ({
+                          ...c,
+                          fields: c.fields.map((f) =>
+                            f.id === selectedField.id ? { ...f, x: Number(e.target.value) } : f
+                          ),
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label>Y</label>
+                    <input
+                      type="number"
+                      value={selectedField.y}
+                      onChange={(e) =>
+                        updateCurrentCard((c) => ({
+                          ...c,
+                          fields: c.fields.map((f) =>
+                            f.id === selectedField.id ? { ...f, y: Number(e.target.value) } : f
+                          ),
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="inspector-actions">
+                  <button
+                    className="pill-btn"
+                    onClick={() => {
+                      updateCurrentCard((c) => ({
+                        ...c,
+                        fields: c.fields.filter((f) => f.id !== selectedField.id),
+                      }));
+                      setSelection(null);
+                    }}
+                  >
+                    Delete Field
+                  </button>
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </main>
+
+      {/* Classic Mac Answer Dialog */}
+      {dialogs.length > 0 && (
+        <div className="modal-backdrop">
+          <div className="modal-box">
+            <p>{dialogs[0]}</p>
+            <button onClick={() => setDialogs((prev) => prev.slice(1))}>OK</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
